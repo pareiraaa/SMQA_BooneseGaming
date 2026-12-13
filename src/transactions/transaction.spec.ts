@@ -106,4 +106,22 @@ describe('Transactions - POST /transactions/purchase', () => {
       expect(after?.count).toBe(before?.count);
     });
   });
+
+  describe('c. Not Found Game', () => {
+    it('should return 404 when purchasing a game that does not exist', async () => {
+      // Cari ID yang pasti tidak ada: ID terbesar + 1
+      const maxRow = await db.get<{ maxId: number }>(
+        'SELECT MAX(id) as maxId FROM games',
+      );
+      const nonExistentGameId = (maxRow?.maxId ?? 0) + 1;
+
+      // Action
+      const res = await request(app.getHttpServer())
+        .post('/transactions/purchase')
+        .send({ userId: REGULAR_USER_ID, gameId: nonExistentGameId });
+
+      // Status code 404
+      expect(res.status).toBe(404);
+    });
+  });
 });
