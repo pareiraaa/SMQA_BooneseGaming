@@ -11,7 +11,6 @@ describe('Transactions - POST /transactions/purchase', () => {
 
   const REGULAR_USER_ID = 2; 
 
-  // Nyalakan aplikasi sekali sebelum semua test
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
@@ -20,19 +19,17 @@ describe('Transactions - POST /transactions/purchase', () => {
     app = moduleFixture.createNestApplication();
     await app.init();
 
-    db = app.get(SqliteService); // untuk cek isi database
+    db = app.get(SqliteService);
   });
 
-  // Matikan aplikasi setelah semua test selesai
   afterAll(async () => {
     await app.close();
   });
 
   describe('a. Successful Purchase Workflow', () => {
     let gameId: number;
-    const keyCode = `TEST-PURCHASE-${Date.now()}`; // key unik tiap run
+    const keyCode = `TEST-PURCHASE-${Date.now()}`;
 
-    // Siapkan data: 1 game baru + 1 key AVAILABLE
     beforeAll(async () => {
       const game = await db.run(
         'INSERT INTO games (name, description, price) VALUES (?, ?, ?)',
@@ -46,7 +43,6 @@ describe('Transactions - POST /transactions/purchase', () => {
       );
     });
 
-    // Hapus data test supaya database bersih lagi
     afterAll(async () => {
       await db.run('DELETE FROM transactions WHERE game_id = ?', [gameId]);
       await db.run('DELETE FROM game_keys WHERE game_id = ?', [gameId]);
@@ -54,24 +50,60 @@ describe('Transactions - POST /transactions/purchase', () => {
     });
 
     it('should return 201, include the activation key, and mark the key as SOLD', async () => {
-      // Action
       const res = await request(app.getHttpServer())
         .post('/transactions/purchase')
         .send({ userId: REGULAR_USER_ID, gameId });
 
-      // 1. Status code 201
       expect(res.status).toBe(201);
 
-      // 2. Activation key ada di response (field-nya bernama "key")
       expect(res.body.key).toBeDefined();
       expect(res.body.key).toBe(keyCode);
 
-      // 3. Status key di database berubah jadi SOLD
       const keyRow = await db.get<{ status: string }>(
         'SELECT status FROM game_keys WHERE key_code = ?',
         [res.body.key],
       );
       expect(keyRow?.status).toBe('SOLD');
+    });
+  });
+
+  describe('b. Out of Stock Validation', () => {
+    let gameId: number;
+
+    beforeAll(async () => {
+      const game = await db.run(
+        'INSERT INTO games (name, description, price) VALUES (?, ?, ?)',
+        ['Test Game - Out of Stock', 'Game with no available keys', 100000],
+      );
+      gameId = game.lastID;
+
+      await db.run(
+        'INSERT INTO game_keys (game_id, key_code, status) VALUES (?, ?, ?)',
+        [gameId, `TEST-SOLDOUT-${Date.now()}`, 'SOLD'],
+      );
+    });
+
+    afterAll(async () => {
+      await db.run('DELETE FROM transactions WHERE game_id = ?', [gameId]);
+      await db.run('DELETE FROM game_keys WHERE game_id = ?', [gameId]);
+      await db.run('DELETE FROM games WHERE id = ?', [gameId]);
+    });
+
+    it('should return 400 and not create a new transaction record', async () => {
+      const before = await db.get<{ count: number }>(
+        'SELECT COUNT(*) as count FROM transactions',
+      );
+
+      const res = await request(app.getHttpServer())
+        .post('/transactions/purchase')
+        .send({ userId: REGULAR_USER_ID, gameId });
+
+      expect(res.status).toBe(400);
+
+      const after = await db.get<{ count: number }>(
+        'SELECT COUNT(*) as count FROM transactions',
+      );
+      expect(after?.count).toBe(before?.count);
     });
   });
 });
